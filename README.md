@@ -3,6 +3,7 @@
 The backend is a Django REST Framework API for the IT office equipment checkout workflow. PostgreSQL stores production data. Recipients are contacts; the system has one Superadmin login account.
 
 See the [project README](../README.md) for the full workflow and deployment status.
+See [Ubuntu VPS deployment](deploy/vps-setup.md) for the production setup and GitHub Actions deploy steps.
 See [API contract](../docs/api.md) for complete request examples and filter parameters, and [workflow rules](../docs/workflow.md) for status transitions.
 
 ## Set up locally

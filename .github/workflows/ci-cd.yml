@@ -1,0 +1,94 @@
+name: Backend CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Test and lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install dependencies
+        run: uv sync --locked --all-groups
+      - name: Run tests
+        env:
+          SECRET_KEY: test-only-secret-with-at-least-32-bytes
+          DATABASE_URL: sqlite:///:memory:
+        run: uv run python manage.py test --settings=config.test_settings
+      - name: Check migrations
+        env:
+          SECRET_KEY: test-only-secret-with-at-least-32-bytes
+          DATABASE_URL: sqlite:///:memory:
+        run: uv run python manage.py makemigrations --check --dry-run --settings=config.test_settings
+      - name: Lint
+        run: uv run ruff check .
+
+  deploy:
+    name: Deploy to VPS
+    if: vars.VPS_DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    needs: validate
+    runs-on: ubuntu-latest
+    concurrency:
+      group: itstore-vps-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VPS_SSH_KEY }}
+      - name: Configure trusted VPS host key
+        env:
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Upload backend
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: rsync -az --delete --exclude='.env' --exclude='.venv/' --exclude='.git/' --exclude='__pycache__/' -e "ssh -p $VPS_SSH_PORT" ./ "$VPS_USER@$VPS_HOST:/opt/itstore-backend/"
+      - name: Install dependencies, migrate, and restart API
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+        run: ssh -p "$VPS_SSH_PORT" "$VPS_USER@$VPS_HOST" 'cd /opt/itstore-backend && ~/.local/bin/uv sync --locked --no-dev && DJANGO_SETTINGS_MODULE=config.settings .venv/bin/python manage.py migrate && sudo systemctl restart itstore-gunicorn'
+
+  deliver:
+    name: Package release source
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create source archive
+        run: git archive --format=tar.gz --prefix=itstore-backend/ -o itstore-backend-${GITHUB_REF_NAME}.tar.gz HEAD
+      - name: Attach source archive to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "itstore-backend-${GITHUB_REF_NAME}.tar.gz" --clobber

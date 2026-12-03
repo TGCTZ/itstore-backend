@@ -10,6 +10,7 @@ dependencies = [
   "django-cors-headers>=4.9,<5",
   "django-environ>=0.14,<1",
   "psycopg[binary]>=3.3,<4",
+  "gunicorn>=23,<24",
 ]
 
 [dependency-groups]

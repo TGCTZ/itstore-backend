@@ -1,0 +1,18 @@
+[Unit]
+Description=IT Store Django API
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=madini01
+Group=madini01
+WorkingDirectory=/opt/itstore-backend
+EnvironmentFile=/opt/itstore-backend/.env
+ExecStart=/opt/itstore-backend/.venv/bin/gunicorn --workers 3 --bind 127.0.0.1:8001 config.wsgi:application
+Restart=on-failure
+RestartSec=5
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
